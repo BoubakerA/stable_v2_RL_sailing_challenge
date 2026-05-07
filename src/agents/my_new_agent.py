@@ -1,11 +1,14 @@
 import torch
 import numpy as np
+from copy import deepcopy
 from src.agents.base_agent import BaseAgent
+from src.utils.network import NN
 
 class DeepQLearningAgent(BaseAgent):
-    """A simple Q-learning agent for the sailing environment using only local information."""
+    """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
-    def __init__(self, model, learning_rate=0.1, discount_factor=0.9, exploration_rate=0.1):
+    def __init__(self, learning_rate=0.1, discount_factor=0.9, exploration_rate=0.1,
+                batch_size=10, input_size=49158, output_size=9, n_iterations=100):
         super().__init__()
         self.np_random = np.random.default_rng()
         
@@ -13,29 +16,26 @@ class DeepQLearningAgent(BaseAgent):
         self.learning_rate = learning_rate
         self.discount_factor = discount_factor
         self.exploration_rate = exploration_rate
-        self.model = model   
-        self.old_model = deepcopy(model)
+        self.model = NN(n_iterations=1,
+            input_size=input_size,
+            hidden_size=24,
+            output_size=output_size,
+            alpha=0.001,
+            batch_size=batch_size,
+            seed=0)
+        
+        # if False:
+            # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+        
+        self.old_model = deepcopy(self.model)
     
     def update_model(self,):
         self.old_model = deepcopy(self.model)
+        self.old_model.model.eval()
 
     def act(self, observation):
         """Choose an action using epsilon-greedy policy."""
-        # Discretize the state
-        state = self.discretize_state(observation)
-        
-        # Epsilon-greedy action selection
-        if self.np_random.random() < self.exploration_rate:
-            # Explore: choose a random action
-            return self.np_random.integers(0, 9)
-        else:
-            # Exploit: choose the best action according to Q-table
-            if state not in self.q_table:
-                # If state not in Q-table, initialize it
-                self.q_table[state] =  np.zeros(9)
-            
-            # Return action with highest Q-value
-            return np.argmax(self.q_table[state])
+        return self.pi(observation)
     
     def learn(self, data):
         Xb = data[:, :len(s) + 1]
@@ -79,15 +79,17 @@ class DeepQLearningAgent(BaseAgent):
     def load(self, path):
         """Load the trained model"""
         self.model.model.load_state_dict(torch.load(path, weights_only=True))
-        self.model.eval()
+        self.model.model.eval()
+
 
 
 if __name__ == "__main__":
     import IPython
-    from copy import deepcopy
     from tqdm import tqdm
-    from src.env_sailing import SailingEnv
+    from copy import deepcopy
     from src.utils.network import NN
+    from src.env_sailing import SailingEnv
+    from src.wind_scenarios import get_wind_scenario
 
     capacity = 200
     batch_size = 20
@@ -97,24 +99,15 @@ if __name__ == "__main__":
     n_iterations = 2000
 
     Qmax = None
-    env = SailingEnv()
+    env = SailingEnv(**get_wind_scenario('training_1'))
     s0, _ = env.reset()
     s = s0.copy()
     n_actions = env.action_space.n
-
     goal = env.goal_position.copy()
     observation, info = env.reset(seed=42)
     prev_dist = np.linalg.norm(info['position'] - goal)
-    
-    model = NN(n_iterations=8,
-           input_size=len(s0),
-           hidden_size=24,
-           output_size=env.action_space.n,
-           alpha=0.001,
-           batch_size=batch_size,
-           seed=0)
 
-    deepql_agent = DeepQLearningAgent(model)
+    deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=10)
     buffer = np.zeros((capacity, len(s) * 2 + 3))
 
     total_reward = 0.0
@@ -131,7 +124,11 @@ if __name__ == "__main__":
         shaped_reward = r + (prev_dist - curr_dist) * 0.1
         buffer[t % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
         if term or trunc:
+            if term:
+                print(f"============== position ==================== : {info['position']}")
+                print(f"============== reward ==================== : {info['reward']}")
             s, _ = env.reset()
+            total_reward = 0.0
         else:
             s = s2.copy()
         I = np.random.randint(min(t+1, capacity), size=batch_size)
