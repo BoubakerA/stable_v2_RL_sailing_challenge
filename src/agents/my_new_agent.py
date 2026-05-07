@@ -1,3 +1,4 @@
+import torch
 import numpy as np
 from src.agents.base_agent import BaseAgent
 
@@ -71,17 +72,14 @@ class DeepQLearningAgent(BaseAgent):
         """Set the random seed."""
         self.np_random = np.random.default_rng(seed)
         
-    # def save(self, path):
-    #     """Save the Q-table to a file."""
-    #     import pickle
-    #     with open(path, 'wb') as f:
-    #         pickle.dump(self.q_table, f)
-            
-    # def load(self, path):
-    #     """Load the Q-table from a file."""
-    #     import pickle
-    #     with open(path, 'rb') as f:
-    #         self.q_table = pickle.load(f)
+    def save(self, path):
+        """Save the trained model"""
+        torch.save(self.model.state_dict(), path)
+
+    def load(self, path):
+        """Load the trained model"""
+        self.model.load_state_dict(torch.load(path, weights_only=True))
+        self.model.eval()
 
 
 if __name__ == "__main__":
@@ -96,7 +94,7 @@ if __name__ == "__main__":
     eps = 0.5
     C = 20
     gamma = 0.9
-    n_iterations = 1000
+    n_iterations = 2
 
     Qmax = None
     env = SailingEnv()
@@ -113,7 +111,7 @@ if __name__ == "__main__":
            hidden_size=24,
            output_size=env.action_space.n,
            alpha=0.001,
-           batch_size=2,
+           batch_size=batch_size,
            seed=0)
 
     deepql_agent = DeepQLearningAgent(model)
@@ -148,7 +146,6 @@ if __name__ == "__main__":
         if t % C == 0:
             print(f"total_reshaped_reward: {total_reshaped_reward}")
 
-        if term or trunc:
-            break
+    deepql_agent.save("model_checkpoints.pt")
     print(f"Reward={total_reward}, Position={info['position']}, Goal reached={term}")
     print(f"Total_reshaped_reward={total_reshaped_reward}")
