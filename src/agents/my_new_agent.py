@@ -74,11 +74,11 @@ class DeepQLearningAgent(BaseAgent):
         
     def save(self, path):
         """Save the trained model"""
-        torch.save(self.model.state_dict(), path)
+        torch.save(self.model.model.state_dict(), path)
 
     def load(self, path):
         """Load the trained model"""
-        self.model.load_state_dict(torch.load(path, weights_only=True))
+        self.model.model.load_state_dict(torch.load(path, weights_only=True))
         self.model.eval()
 
 
@@ -94,7 +94,7 @@ if __name__ == "__main__":
     eps = 0.5
     C = 20
     gamma = 0.9
-    n_iterations = 2
+    n_iterations = 2000
 
     Qmax = None
     env = SailingEnv()
