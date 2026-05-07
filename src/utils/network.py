@@ -1,6 +1,7 @@
 import torch
 import numpy as np
-from troch import nn
+from torch import nn
+from sklearn.utils import gen_batches
 from sklearn.base import BaseEstimator
 
 class FCNet(nn.Module):
