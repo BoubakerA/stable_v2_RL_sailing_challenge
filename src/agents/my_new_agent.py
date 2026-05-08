@@ -81,20 +81,19 @@ if __name__ == "__main__":
     from src.env_sailing import SailingEnv
     from src.wind_scenarios import get_wind_scenario
 
-    capacity = 10_000
+    capacity = 1000
     batch_size = 80
     eps = 0.5
     C = 400
     gamma = 0.9
-    n_iterations = 5_000
+    n_iterations = 300_000
+    seed = 42
 
-    Qmax = None
     env = SailingEnv(**get_wind_scenario('training_1'))
-    s0, _ = env.reset()
+    s0, info = env.reset(seed=seed)
     s = s0.copy()
     n_actions = env.action_space.n
     goal = env.goal_position.copy()
-    observation, info = env.reset(seed=42)
     prev_dist = np.linalg.norm(info['position'] - goal)
 
     deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=4)
@@ -109,13 +108,15 @@ if __name__ == "__main__":
         s2, r, term, trunc, info = env.step(a)
         curr_dist = np.linalg.norm(info['position'] - goal)
         shaped_reward = r + (prev_dist - curr_dist) * 0.1
-        print(f"distances:  {prev_dist - curr_dist}")
+        if info.get('is_stuck', False):
+            shaped_reward = -10.0
+        # print(f"distances:  {prev_dist - curr_dist}")
         buffer[t % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
         if term or trunc:
             if term:
                 print(f"============== position ==================== : {info['position']}")
-                print(f"============== reward ==================== : {r}")
-            s, _ = env.reset()
+                print(f"============== shaped_reward ==================== : {shaped_reward}")
+            s, _ = env.reset(seed=seed)
             total_reward = 0.0
         else:
             s = s2.copy()

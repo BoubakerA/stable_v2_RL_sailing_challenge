@@ -69,14 +69,14 @@ class NN(BaseEstimator):
     """
     Xs = X[:, :-1]
     Xa = X[:, -1]
-    Xs /= np.array([128, 128] + [10]*(Xs.shape[-1]-2))
+    # Xs /= np.array([127, 127] + [10]*(Xs.shape[-1]-2))
 
     Xs = torch.from_numpy(Xs.copy()).to(torch.float)
 
     Xa = torch.from_numpy(Xa.copy()).to(torch.int)
     Y = torch.from_numpy(Y.copy()).to(torch.float)
     loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
-    # print(f"========== loss: {loss}")
+    print(f"========== loss: {loss}")
     loss.backward()
     self.optimizer.step()
     self.optimizer.zero_grad()
@@ -109,7 +109,7 @@ class NN(BaseEstimator):
     qSA: np array of shape (n,da)
       qSA[i] is an estimate of q(s_i) for all actions
     """
-    X /= np.array([128, 128] + [10]*(X.shape[-1]-2))
+    # X /= np.array([127, 127] + [10]*(X.shape[-1]-2))
 
     with torch.no_grad():
       X = torch.from_numpy(X.copy()).to(torch.float)
