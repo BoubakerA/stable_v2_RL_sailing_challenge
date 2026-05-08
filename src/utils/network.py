@@ -1,4 +1,5 @@
 import torch
+import IPython
 import numpy as np
 from torch import nn
 from sklearn.utils import gen_batches
@@ -68,10 +69,14 @@ class NN(BaseEstimator):
     """
     Xs = X[:, :-1]
     Xa = X[:, -1]
+    Xs /= np.array([128, 128] + [10]*(Xs.shape[-1]-2))
+
     Xs = torch.from_numpy(Xs.copy()).to(torch.float)
+
     Xa = torch.from_numpy(Xa.copy()).to(torch.int)
     Y = torch.from_numpy(Y.copy()).to(torch.float)
     loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
+    # print(f"========== loss: {loss}")
     loss.backward()
     self.optimizer.step()
     self.optimizer.zero_grad()
@@ -98,17 +103,15 @@ class NN(BaseEstimator):
 
     Parameters
     ---------
-    X: np array of shape (n, ds + da)
+    X: np array of shape (n, ds)
     Return
     ------
-    qSA: np array of shape (n,)
-      qSA[i] is an estimate of q(s_i, a_i) computed with the pred function
-      where s_i and a_i are given by X[i]
+    qSA: np array of shape (n,da)
+      qSA[i] is an estimate of q(s_i) for all actions
     """
-    Xs = X[:, :-1]
-    Xa = X[:, -1]
+    X /= np.array([128, 128] + [10]*(X.shape[-1]-2))
+
     with torch.no_grad():
-      Xs = torch.from_numpy(Xs.copy()).to(torch.float)
-      Xa = torch.from_numpy(Xa.copy()).to(torch.int)
-      y = self.model(Xs)[torch.arange(len(Xs)), Xa]
+      X = torch.from_numpy(X.copy()).to(torch.float)
+      y = self.model(X)
     return y.numpy()
