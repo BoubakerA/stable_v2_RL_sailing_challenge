@@ -3,12 +3,14 @@ import numpy as np
 from copy import deepcopy
 from src.agents.base_agent import BaseAgent
 from src.utils.network import NN
+# from agents.base_agent import BaseAgent
+# from utils.network import NN
 
 class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
-    def __init__(self, learning_rate=0.1, discount_factor=0.9, exploration_rate=0.1,
-                batch_size=10, input_size=49158, output_size=9, n_iterations=100):
+    def __init__(self, learning_rate=0.1, discount_factor=0.9, exploration_rate=0.0,
+                batch_size=10, input_size=6, output_size=9, n_iterations=100):
         super().__init__()
         self.np_random = np.random.default_rng()
         
@@ -16,37 +18,44 @@ class DeepQLearningAgent(BaseAgent):
         self.learning_rate = learning_rate
         self.discount_factor = discount_factor
         self.exploration_rate = exploration_rate
-        self.model = NN(n_iterations=1,
+        self.n_actions = output_size
+        self.state_size = input_size
+        self.model = NN(n_iterations=n_iterations,
             input_size=input_size,
-            hidden_size=24,
+            hidden_size=10,
             output_size=output_size,
-            alpha=0.0001,
+            alpha=0.001,
             batch_size=batch_size,
             seed=0)
         
-        # if False:
-            # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+        # if True:
+        # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
         
         self.old_model = deepcopy(self.model)
     
     def update_model(self,):
         self.old_model = deepcopy(self.model)
         self.old_model.model.eval()
-        print(f"#"*20 + " target model updated "+"#"*20)
+        # print(f"#"*20 + " target model updated "+"#"*20)
 
     def act(self, observation):
         """Choose an action using epsilon-greedy policy."""
-        return self.pi(observation)
+        if np.random.rand() < self.exploration_rate:
+            a = np.random.randint(self.n_actions)
+        else:
+            a = self.pi(self.preprocess_state(observation))
+        return a
+    
     
     def learn(self, data):
-        Xb = data[:, :len(s)+1]
+        Xb = data[:, :self.state_size+1]
 
-        next_states = data[:, len(s) + 3:]  # s'
-        rewards = data[:, len(s) + 1]       # r
-        terminals = data[:, len(s) + 2]     # term
+        next_states = data[:, self.state_size + 3:]  # s'
+        rewards = data[:, self.state_size + 1]       # r
+        terminals = data[:, self.state_size + 2]     # term
 
-        Qmax = np.max(deepql_agent.old_model.predict(next_states), axis=1)
-        Yb = rewards + gamma * (1 - terminals) * Qmax
+        Qmax = np.max(self.old_model.predict(next_states), axis=1)
+        Yb = rewards + self.discount_factor * (1 - terminals) * Qmax
         self.model.fit(Xb, Yb)
 
     def pi(self, s):
@@ -71,6 +80,10 @@ class DeepQLearningAgent(BaseAgent):
         self.model.model.load_state_dict(torch.load(path, weights_only=True))
         self.model.model.eval()
 
+    def preprocess_state(self, observation):
+        s = observation[:6]/np.array([127,127,10,10,10,10])
+        return s
+
 
 
 if __name__ == "__main__":
@@ -83,62 +96,60 @@ if __name__ == "__main__":
 
     capacity = 1000
     batch_size = 80
-    eps = 0.5
-    C = 400
+    eps = 0.8
+    C = 200
     gamma = 0.9
-    n_iterations = 300_000
+    max_steps = 500
+    num_episodes = 5000
     seed = 42
 
     env = SailingEnv(**get_wind_scenario('training_1'))
-    s0, info = env.reset(seed=seed)
-    s = s0.copy()
     n_actions = env.action_space.n
     goal = env.goal_position.copy()
-    prev_dist = np.linalg.norm(info['position'] - goal)
 
-    deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=4)
-    buffer = np.zeros((capacity, len(s) * 2 + 3))
+    obs0, _ = env.reset(seed=seed)
+    deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=4, discount_factor=0.95,
+                                    exploration_rate=eps,input_size=6, output_size=n_actions)
+                                        
+    s0 = deepql_agent.preprocess_state(obs0)
+    buffer = np.zeros((capacity, len(s0) * 2 + 3))
+    step_counter = 0
+    for episode in range(num_episodes):
+        deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.999)
+        observation, info = env.reset(seed=seed)
+        s = deepql_agent.preprocess_state(observation)
+        prev_dist = np.linalg.norm(info['position'] - goal)
+        total_reward = 0.0
+        
+        for t in tqdm(range(max_steps)):
+            step_counter+=1
 
-    total_reward = 0.0
-    total_reshaped_reward = 0.0
-
-    a = np.random.randint(n_actions)
-    for t in tqdm(range(n_iterations)):
-        # print(f"action ============> : {a}")
-        s2, r, term, trunc, info = env.step(a)
-        curr_dist = np.linalg.norm(info['position'] - goal)
-        shaped_reward = r + (prev_dist - curr_dist) * 0.1
-        if info.get('is_stuck', False):
-            shaped_reward = -10.0
-        # print(f"distances:  {prev_dist - curr_dist}")
-        buffer[t % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
-        if term or trunc:
-            if term:
-                print(f"============== position ==================== : {info['position']}")
-                print(f"============== shaped_reward ==================== : {shaped_reward}")
-            s, _ = env.reset(seed=seed)
-            total_reward = 0.0
-        else:
+            a = deepql_agent.act(observation)
+            observation, r, term, trunc, info = env.step(a)
+            s2 = deepql_agent.preprocess_state(observation)
+            curr_dist = np.linalg.norm(info['position'] - goal)
+            shaped_reward = r + (prev_dist - curr_dist) * 0.1
+            if info.get('is_stuck', False):
+                shaped_reward = -10.0
+            # print(f"distances:  {prev_dist - curr_dist}")
+            buffer[step_counter % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
+            if term or trunc:
+                break
+            
+            I = np.random.randint(min(t+1, capacity), size=batch_size)
+            if step_counter < batch_size:
+                continue
+            data = buffer[I]
+            prev_dist = curr_dist
+            deepql_agent.learn(data)
+            
             s = s2.copy()
-        I = np.random.randint(min(t+1, capacity), size=batch_size)
-        data = buffer[I]
-        prev_dist = curr_dist
-        deepql_agent.learn(data)
-        total_reward+= r
-        total_reshaped_reward+=shaped_reward
+            total_reward+= r
 
-        if np.random.rand() < eps:
-            a = np.random.randint(n_actions)
-        else:
-            a = deepql_agent.pi(s)
+            if step_counter % C == 0:
+                deepql_agent.update_model()
 
-        if t % C == 0:
-            deepql_agent.update_model()
-            print(f"total_reshaped_reward: {total_reshaped_reward}")
-        
-        # if t % C == 0:
-        
+        print(f"Episode {episode+1}: Steps={t+1}, Reward={total_reward}, " +
+            f"Position={info['position']}, Goal reached={term}")
 
     deepql_agent.save("model_checkpoints.pt")
-    print(f"Reward={total_reward}, Position={info['position']}, Goal reached={term}")
-    print(f"Total_reshaped_reward={total_reshaped_reward}")

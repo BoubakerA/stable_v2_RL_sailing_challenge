@@ -29,7 +29,8 @@ class NN(BaseEstimator):
   """
   A sklearn-like class for the neural net
   """
-  def __init__(self, n_iterations, input_size, hidden_size, output_size, alpha, seed, batch_size) -> None:
+  def __init__(self, n_iterations, input_size, hidden_size, output_size, alpha, seed, batch_size,
+              device="cpu") -> None:
     """
     Initialize the sklearn class:
     - Record the input parameters using
@@ -46,6 +47,7 @@ class NN(BaseEstimator):
     self.output_size = output_size
     self.seed = seed
     self.batch_size = batch_size
+    self.device = device
     model = FCNet(input_size, hidden_size, output_size)
     device = torch.accelerator.current_accelerator().type if torch.accelerator.is_available() else "cpu"
     self.model = model.to(device)
@@ -67,16 +69,22 @@ class NN(BaseEstimator):
     Y: np array of size (n, 1)
       Estimate of the state action value function
     """
+    self.model.train()
     Xs = X[:, :-1]
     Xa = X[:, -1]
-    # Xs /= np.array([127, 127] + [10]*(Xs.shape[-1]-2))
+    
 
-    Xs = torch.from_numpy(Xs.copy()).to(torch.float)
+    Xs = torch.from_numpy(Xs.copy()).to(torch.float).to(self.device)
+    Xa = torch.from_numpy(Xa.copy()).to(torch.int).to(self.device)
+    Y = torch.from_numpy(Y.copy()).to(torch.float).to(self.device)
 
-    Xa = torch.from_numpy(Xa.copy()).to(torch.int)
-    Y = torch.from_numpy(Y.copy()).to(torch.float)
-    loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
-    print(f"========== loss: {loss}")
+    # Xs = torch.from_numpy(Xs.copy()).to(torch.float)
+    # Xa = torch.from_numpy(Xa.copy()).to(torch.int)
+    # Y = torch.from_numpy(Y.copy()).to(torch.float)
+
+    loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).mean()
+    # loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
+    # print(f"========== loss: {loss}")
     loss.backward()
     self.optimizer.step()
     self.optimizer.zero_grad()
@@ -109,9 +117,8 @@ class NN(BaseEstimator):
     qSA: np array of shape (n,da)
       qSA[i] is an estimate of q(s_i) for all actions
     """
-    # X /= np.array([127, 127] + [10]*(X.shape[-1]-2))
 
     with torch.no_grad():
-      X = torch.from_numpy(X.copy()).to(torch.float)
+      X = torch.from_numpy(X.copy()).to(torch.float).to(self.device)
       y = self.model(X)
-    return y.numpy()
+    return y.cpu().numpy()  
