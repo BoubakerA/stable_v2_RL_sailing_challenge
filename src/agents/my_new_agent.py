@@ -101,10 +101,10 @@ if __name__ == "__main__":
     from src.wind_scenarios import get_wind_scenario
 
     capacity = 1000
-    batch_size = 80
+    batch_size = 16
     eps = 0.8
     C = 200
-    gamma = 0.9
+    gamma = 0.995
     max_steps = 500
     num_episodes = 5000
     seed = 42
@@ -143,7 +143,7 @@ if __name__ == "__main__":
             if term or trunc:
                 break
             
-            I = np.random.randint(min(t+1, capacity), size=batch_size)
+            I = np.random.randint(min(step_counter, capacity), size=batch_size)
             if step_counter < batch_size:
                 continue
             data = buffer[I]
