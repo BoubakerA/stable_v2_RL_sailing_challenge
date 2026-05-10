@@ -56,14 +56,9 @@ class DeepQLearningAgent(BaseAgent):
     def preprocess_state(self, observation):
         """Convert continuous observation to discrete state for Q-table lookup."""
         # Extract position, velocity and wind from observation
-        x, y = observation[0], observation[1]
+        x, y = observation[0]/127, observation[1]/127
         vx, vy = observation[2], observation[3]
         wx, wy = observation[4], observation[5]
-        
-        # Discretize position (assume 128x128 grid)
-        grid_size = 128
-        x_bin = min(int(x / grid_size * self.position_bins), self.position_bins - 1)
-        y_bin = min(int(y / grid_size * self.position_bins), self.position_bins - 1)
         
         # velocity direction (ignoring magnitude for simplicity)
         v_magnitude = np.sqrt(vx**2 + vy**2)
@@ -74,7 +69,7 @@ class DeepQLearningAgent(BaseAgent):
         wind_direction = np.arctan2(wy, wx)  # Range: [-pi, pi]
         
         # Return discrete state tuple
-        return np.array([x_bin, y_bin, v_magnitude, v_direction, wind_magnitude, wind_direction], dtype=np.float32)
+        return np.array([x, y, v_magnitude, v_direction, wind_magnitude, wind_direction], dtype=np.float32)
         
     def learn(self, data):
         Xb = data[:, :self.state_size+1]
@@ -109,37 +104,26 @@ class DeepQLearningAgent(BaseAgent):
         self.model.model.load_state_dict(torch.load(path, weights_only=True))
         self.model.model.eval()
 
-    # def preprocess_state(self, observation):
-    #     # low = self.env.observation_space.low[:6]
-    #     # high = self.env.observation_space.high[:6]
-    #     # return (observation[:6] - low) / (high - low)
-    #     grid_size = 128*128
-    #     position = observation[:2]/127 
-    #     velocities = observation[2:6]
-    #     grid = observation[-grid_size:]
-    #     return np.concat([position, velocities, grid])
-
-
 if __name__ == "__main__":
     import IPython
+    import time
     from tqdm import tqdm
     from copy import deepcopy
     from src.utils.network import NN
     from src.env_sailing import SailingEnv
     from src.wind_scenarios import get_wind_scenario
 
-    capacity = 1000
+    capacity = 10_000
     batch_size = 16
     eps = 0.8
     C = 200
     gamma = 0.995
     max_steps = 500
-    num_episodes = 5000
+    num_episodes = 2000
     seed = 42
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
-    goal = env.goal_position.copy()
 
     obs0, _ = env.reset(seed=seed)
     deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=4, discount_factor=0.95,
@@ -148,9 +132,22 @@ if __name__ == "__main__":
     s0 = deepql_agent.preprocess_state(obs0)
     buffer = np.zeros((capacity, len(s0) * 2 + 3))
     step_counter = 0
+
+    scenarios = ['training_1', 'training_2', 'training_3']
+    # scenarios = ['training_1']
+    rewards_history = []
+    steps_history = []
+    success_history = []
+
+    start_time = time.time()
+    print(f"Starting full training with {num_episodes} episodes across {len(scenarios)} scenarios...")
+
     for episode in range(num_episodes):
-        deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.999)
-        observation, info = env.reset(seed=seed)
+        scenario = scenarios[episode % 3]
+        env = SailingEnv(**get_wind_scenario(scenario))
+        goal = env.goal_position.copy()
+
+        observation, info = env.reset()
         s = deepql_agent.preprocess_state(observation)
         prev_dist = np.linalg.norm(info['position'] - goal)
         total_reward = 0.0
@@ -183,7 +180,14 @@ if __name__ == "__main__":
             if step_counter % C == 0:
                 deepql_agent.update_model()
 
-        print(f"Episode {episode+1}: Steps={t+1}, Reward={total_reward}, " +
-            f"Position={info['position']}, Goal reached={term}")
+        rewards_history.append(total_reward)
+        steps_history.append(step_counter + 1)
+        success_history.append(term)
+        deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.998)
+    
+        if (episode + 1) % 500 == 0:
+            recent = success_history[-100:]
+            print(f"Episode {episode+1}/{num_episodes}: Success rate (last 100): {sum(recent)/len(recent)*100:.1f}%")
+
 
     deepql_agent.save("model_checkpoints.pt")
