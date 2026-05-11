@@ -10,9 +10,12 @@ class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
     def __init__(self, learning_rate=0.001, discount_factor=0.9, exploration_rate=0.0,
-                batch_size=10, input_size=6, output_size=9, n_iterations=100, is_train=True):
+                batch_size=10, input_size=6, output_size=9, n_iterations=100, 
+                num_samples=5, is_train=True):
         super().__init__()
         self.grid_size = (128, 128)
+        self.num_samples = num_samples
+        self.goal = np.array([self.grid_size[0] // 2, self.grid_size[1] - 1])
         self.np_random = np.random.default_rng()
         
         # Learning parameters
@@ -21,12 +24,6 @@ class DeepQLearningAgent(BaseAgent):
         self.exploration_rate = exploration_rate
         self.n_actions = output_size
         self.state_size = input_size
-
-        # State discretization parameters
-        self.position_bins = 8     # Discretize the grid into 64x64
-        self.velocity_bins = 4     # Discretize velocity into 4 bins
-        self.wind_bins = 8         # Discretize wind directions into 8 bins
-
         self.model = NN(n_iterations=n_iterations,
             input_size=input_size,
             hidden_size=32,
@@ -53,24 +50,22 @@ class DeepQLearningAgent(BaseAgent):
             a = self.pi(self.preprocess_state(observation))
         return a
 
-    def preprocess_state(self, observation):
-        """Convert continuous observation to discrete state for Q-table lookup."""
-        # Extract position, velocity and wind from observation
+    def sample_toward_goal(self, observation, goal, n_samples=5):
         x, y = observation[0], observation[1]
-        vx, vy = observation[2], observation[3]
-        wx, wy = observation[4], observation[5]
+        wind_field_size = 128 * 128 * 2
         
-        # velocity direction (ignoring magnitude for simplicity)
-        v_magnitude = np.sqrt(vx**2 + vy**2)
-        v_direction = np.arctan2(vy, vx)  # Range: [-pi, pi]
+        wind_field = observation[6:6+wind_field_size].reshape(128, 128, 2)
+        world = observation[6+wind_field_size:].reshape(128, 128)
+        
+        # Direction toward goal
+        xs = np.linspace(x, goal[0], n_samples).astype(int).clip(0, 127)
+        ys = np.linspace(y, goal[1], n_samples).astype(int).clip(0, 127)
+        
+        wind_goal = wind_field[xs, ys].flatten()          # n_samples*2
+        obs_goal = world[xs, ys].flatten()                # n_samples — detect islands on path
+        
+        return wind_goal, obs_goal
 
-        #wind direction
-        wind_magnitude = np.sqrt(wx**2 + wy**2)
-        wind_direction = np.arctan2(wy, wx)  # Range: [-pi, pi]
-        
-        # Return discrete state tuple
-        return np.array([x, y, v_magnitude, v_direction, wind_magnitude, wind_direction], dtype=np.float32)
-        
     def learn(self, data):
         Xb = data[:, :self.state_size+1]
 
@@ -88,9 +83,8 @@ class DeepQLearningAgent(BaseAgent):
 
     def reset(self):
         """Reset the agent for a new episode."""
-        # Nothing to reset for Q-learning agent
         pass
-        
+
     def seed(self, seed=None):
         """Set the random seed."""
         self.np_random = np.random.default_rng(seed)
@@ -104,6 +98,42 @@ class DeepQLearningAgent(BaseAgent):
         self.model.model.load_state_dict(torch.load(path, weights_only=True))
         self.model.model.eval()
 
+    def preprocess_state(self, observation):
+        wind_field_size = 128 * 128 * 2
+        
+        # Local state
+        position = observation[:2] / 127
+        velocity = observation[2:4] 
+        wind_local = observation[4:6] 
+        
+        # Goal direction and distance
+        goal_vec = (self.goal - observation[:2]) / 127
+        
+        # Global wind/world overview
+        wind_field = observation[6:6+wind_field_size].reshape(128, 128, 2)
+        world = observation[6+wind_field_size:].reshape(128, 128)
+        xs = np.linspace(0, 127, self.num_samples).astype(int)
+        ys = np.linspace(0, 127, self.num_samples).astype(int)
+        wind_global = wind_field[np.ix_(xs, ys)].flatten()  
+        world_global = world[np.ix_(xs, ys)].flatten()  
+        
+        # Path to goal
+        wind_goal, obs_goal = self.sample_toward_goal(observation, self.goal, n_samples=self.num_samples)
+        
+        return np.concatenate([
+            position,       
+            velocity,       
+            wind_local,     
+            wind_global,
+            world_global,    
+            wind_goal,      
+            obs_goal,
+            # goal_vec
+        ])
+
+def compute_input_size(num_samples):
+    return 2 + 2 + 2 + num_samples**2*2 + num_samples**2 + num_samples*2 + num_samples
+
 if __name__ == "__main__":
     import IPython
     import time
@@ -114,7 +144,7 @@ if __name__ == "__main__":
     from src.env_sailing import SailingEnv
     from src.wind_scenarios import get_wind_scenario
 
-    capacity = 10_000
+    capacity = 1000
     batch_size = 16
     eps = 0.8
     C = 200
@@ -122,15 +152,20 @@ if __name__ == "__main__":
     max_steps = 500
     num_episodes = 5000
     seed = 42
+    num_samples = 4
+    input_size = compute_input_size(num_samples)
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
 
     obs0, _ = env.reset(seed=seed)
-    deepql_agent = DeepQLearningAgent(learning_rate=1e-3 ,batch_size=batch_size, n_iterations=4, discount_factor=0.95,
-                                    exploration_rate=eps,input_size=6, output_size=n_actions)
+    deepql_agent = DeepQLearningAgent(learning_rate=0.001,batch_size=batch_size, n_iterations=4, 
+                                    discount_factor=0.95, exploration_rate=eps,input_size=input_size, 
+                                    output_size=n_actions, num_samples=num_samples)
                                         
     s0 = deepql_agent.preprocess_state(obs0)
+    assert len(s0) == input_size, f"Expected {input_size}, got {len(s0)}"
+
     buffer = np.zeros((capacity, len(s0) * 2 + 3))
     step_counter = 0
 
@@ -187,8 +222,8 @@ if __name__ == "__main__":
         success_history.append(term)
         deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.998)
     
-        if (episode + 1) % 500 == 0:
-            recent = success_history[-100:]
+        if (episode + 1) % 10 == 0:
+            recent = success_history[-10:]
             print(f"Episode {episode+1}/{num_episodes}: Success rate (last 100): {sum(recent)/len(recent)*100:.1f}%")
 
 
