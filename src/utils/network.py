@@ -83,10 +83,10 @@ class NN(BaseEstimator):
     loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).mean()
     # loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
     # print(f"========== loss: {loss}")
+    self.optimizer.zero_grad()
     loss.backward()
     self.optimizer.step()
     self.scheduler.step(loss.item())
-    self.optimizer.zero_grad()
 
 
   def fit(self, X, Y):
