@@ -9,7 +9,7 @@ from src.utils.network import NN
 class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
-    def __init__(self, learning_rate=0.1, discount_factor=0.9, exploration_rate=0.0,
+    def __init__(self, learning_rate=0.001, discount_factor=0.9, exploration_rate=0.0,
                 batch_size=10, input_size=6, output_size=9, n_iterations=100, is_train=True):
         super().__init__()
         self.grid_size = (128, 128)
@@ -31,12 +31,12 @@ class DeepQLearningAgent(BaseAgent):
             input_size=input_size,
             hidden_size=32,
             output_size=output_size,
-            alpha=0.001,
+            alpha=self.learning_rate,
             batch_size=batch_size,
             seed=0)
 
-        if not is_train:
-            self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+        # if not is_train:
+        # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
         
         self.old_model = deepcopy(self.model)
     
@@ -56,7 +56,7 @@ class DeepQLearningAgent(BaseAgent):
     def preprocess_state(self, observation):
         """Convert continuous observation to discrete state for Q-table lookup."""
         # Extract position, velocity and wind from observation
-        x, y = observation[0]/127, observation[1]/127
+        x, y = observation[0], observation[1]
         vx, vy = observation[2], observation[3]
         wx, wy = observation[4], observation[5]
         
@@ -107,6 +107,7 @@ class DeepQLearningAgent(BaseAgent):
 if __name__ == "__main__":
     import IPython
     import time
+    import pandas as pd
     from tqdm import tqdm
     from copy import deepcopy
     from src.utils.network import NN
@@ -119,22 +120,22 @@ if __name__ == "__main__":
     C = 200
     gamma = 0.995
     max_steps = 500
-    num_episodes = 2000
+    num_episodes = 5000
     seed = 42
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
 
     obs0, _ = env.reset(seed=seed)
-    deepql_agent = DeepQLearningAgent(batch_size=batch_size, n_iterations=4, discount_factor=0.95,
+    deepql_agent = DeepQLearningAgent(learning_rate=1e-3 ,batch_size=batch_size, n_iterations=4, discount_factor=0.95,
                                     exploration_rate=eps,input_size=6, output_size=n_actions)
                                         
     s0 = deepql_agent.preprocess_state(obs0)
     buffer = np.zeros((capacity, len(s0) * 2 + 3))
     step_counter = 0
 
-    scenarios = ['training_1', 'training_2', 'training_3']
-    # scenarios = ['training_1']
+    # scenarios = ['training_1', 'training_2', 'training_3']
+    scenarios = ['training_1']
     rewards_history = []
     steps_history = []
     success_history = []
@@ -142,8 +143,9 @@ if __name__ == "__main__":
     start_time = time.time()
     print(f"Starting full training with {num_episodes} episodes across {len(scenarios)} scenarios...")
 
-    for episode in range(num_episodes):
-        scenario = scenarios[episode % 3]
+    for episode in tqdm(range(num_episodes)):
+        # scenario = scenarios[episode % 3]
+        scenario = scenarios[0]
         env = SailingEnv(**get_wind_scenario(scenario))
         goal = env.goal_position.copy()
 
@@ -152,7 +154,7 @@ if __name__ == "__main__":
         prev_dist = np.linalg.norm(info['position'] - goal)
         total_reward = 0.0
         
-        for t in tqdm(range(max_steps)):
+        for t in range(max_steps):
             step_counter+=1
 
             a = deepql_agent.act(observation)
@@ -191,3 +193,14 @@ if __name__ == "__main__":
 
 
     deepql_agent.save("model_checkpoints.pt")
+
+    training_df = pd.DataFrame({
+        'episode': range(1, num_episodes + 1),
+        'total_reward': rewards_history,
+        'steps': steps_history,
+        'success': success_history,
+        # 'scenario': [scenarios[i % 3] for i in range(num_episodes)],
+        'exploration_rate': [max(0.05, eps * 0.998**i) for i in range(num_episodes)]})
+
+    training_df.to_csv('training_history.csv', index=False)
+    print(f"Training data saved to training_history.csv")
