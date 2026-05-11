@@ -53,6 +53,8 @@ class NN(BaseEstimator):
     self.model = model.to(device)
     optimizer = torch.optim.Adam(self.model.parameters(), lr=alpha)
     self.optimizer = optimizer
+    self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+                      optimizer, mode='min', factor=0.5, patience=500)
 
 
   def partial_fit(self, X, Y):
@@ -78,15 +80,12 @@ class NN(BaseEstimator):
     Xa = torch.from_numpy(Xa.copy()).to(torch.int).to(self.device)
     Y = torch.from_numpy(Y.copy()).to(torch.float).to(self.device)
 
-    # Xs = torch.from_numpy(Xs.copy()).to(torch.float)
-    # Xa = torch.from_numpy(Xa.copy()).to(torch.int)
-    # Y = torch.from_numpy(Y.copy()).to(torch.float)
-
     loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).mean()
     # loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
     # print(f"========== loss: {loss}")
     loss.backward()
     self.optimizer.step()
+    self.scheduler.step(loss.item())
     self.optimizer.zero_grad()
 
 
