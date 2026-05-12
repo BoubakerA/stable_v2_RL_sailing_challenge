@@ -10,7 +10,7 @@ class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
     def __init__(self, learning_rate=0.001, discount_factor=0.9, exploration_rate=0.0,
-                batch_size=10, input_size=4, output_size=9, n_iterations=100, 
+                batch_size=10, input_size=15, output_size=9, n_iterations=100, 
                 num_samples=5, is_train=True):
         super().__init__()
         self.grid_size = (128, 128)
@@ -59,13 +59,14 @@ class DeepQLearningAgent(BaseAgent):
         next_states = data[:, self.state_size + 3:]  # s'
         rewards = data[:, self.state_size + 1]       # r
         terminals = data[:, self.state_size + 2]     # term
+        
 
         Qmax = np.max(self.old_model.predict(next_states), axis=1)
         Yb = rewards + self.discount_factor * (1 - terminals) * Qmax
         self.model.fit(Xb, Yb)
 
     def pi(self, s):
-        q = self.old_model.predict(s.reshape(1,-1))
+        q = self.model.predict(s.reshape(1,-1))
         return int(np.argmax(q, axis=1)[0])
 
     def reset(self):
@@ -85,33 +86,40 @@ class DeepQLearningAgent(BaseAgent):
         self.model.model.load_state_dict(torch.load(path, weights_only=True))
         self.model.model.eval()
 
-
     def preprocess_state(self, observation):
-        """Convert continuous observation to discrete state for Q-table lookup."""
-        # Extract position, velocity and wind from observation
         x, y = observation[0], observation[1]
         vx, vy = observation[2], observation[3]
         wx, wy = observation[4], observation[5]
-        
-        # Discretize position (assume 128x128 grid)
-        grid_size = 128
-        x_bin = min(int(x / grid_size * self.position_bins), self.position_bins - 1)
-        y_bin = min(int(y / grid_size * self.position_bins), self.position_bins - 1)
-        
-        # Discretize velocity direction (ignoring magnitude for simplicity)
-        # v_magnitude = np.sqrt(vx**2 + vy**2)
-        # if v_magnitude < 0.1:  # If velocity is very small, consider it as a separate bin
-        #     v_bin = 0
-        # else:
-        #     v_bin = int(((v_direction + np.pi) / (2 * np.pi) * (self.velocity_bins-1)) + 1) % self.velocity_bins
-        v_direction = np.arctan2(vy, vx)  # Range: [-pi, pi]
-        
-        # Discretize wind direction
-        wind_direction = np.arctan2(wy, wx)  # Range: [-pi, pi]
-        # wind_bin = int(((wind_direction + np.pi) / (2 * np.pi) * self.wind_bins)) % self.wind_bins
-        
-        # Return discrete state tuple
-        return np.array([x_bin, y_bin, v_direction, wind_direction], dtype=np.float32)
+
+        goal_dx = self.goal[0] - x
+        goal_dy = self.goal[1] - y
+
+        dist_goal = np.sqrt(goal_dx**2 + goal_dy**2)
+
+        speed = np.sqrt(vx**2 + vy**2)
+        wind_speed = np.sqrt(wx**2 + wy**2)
+
+        v_angle = np.arctan2(vy, vx)
+        wind_angle = np.arctan2(wy, wx)
+        goal_angle = np.arctan2(goal_dy, goal_dx)
+
+        return np.array([
+            x / 128,
+            y / 128,
+            vx,
+            vy,
+            wx,
+            wy,
+            speed,
+            wind_speed,
+            np.cos(goal_angle),
+            np.sin(goal_angle),
+            np.cos(v_angle),
+            np.sin(v_angle),
+            np.cos(wind_angle),
+            np.sin(wind_angle),
+            dist_goal / 181.0
+        ], dtype=np.float32)
 
 def compute_input_size(num_samples):
     return 2 + 2 + 2 + num_samples**2*2 + num_samples**2 + num_samples*2 + num_samples
@@ -135,7 +143,7 @@ if __name__ == "__main__":
     num_episodes = 5000
     seed = 42
     num_samples = 4
-    input_size = 4
+    input_size = 15
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
@@ -144,6 +152,12 @@ if __name__ == "__main__":
     deepql_agent = DeepQLearningAgent(learning_rate=0.001,batch_size=batch_size, n_iterations=4, 
                                     discount_factor=0.95, exploration_rate=eps,input_size=input_size, 
                                     output_size=n_actions, num_samples=num_samples)
+
+    # if True:
+    #     from src.utils.save_dql_agent import save_dqn_agent
+    #     save_dqn_agent(deepql_agent, "my_saved_agent.py")
+    #     exit(0)
+
                                         
     s0 = deepql_agent.preprocess_state(obs0)
     assert len(s0) == input_size, f"Expected {input_size}, got {len(s0)}"
@@ -160,7 +174,7 @@ if __name__ == "__main__":
     print(f"Starting full training with {num_episodes} episodes across {len(scenarios)} scenarios...")
 
     for episode in tqdm(range(num_episodes)):
-        scenario = scenarios[episode % 3]
+        scenario = np.random.choice(scenarios)
         env = SailingEnv(**get_wind_scenario(scenario))
         goal = env.goal_position.copy()
 
