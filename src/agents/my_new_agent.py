@@ -11,7 +11,7 @@ class DeepQLearningAgent(BaseAgent):
     
     def __init__(self, learning_rate=0.0001, discount_factor=0.9, exploration_rate=0.0,
                 batch_size=10, input_size=15, output_size=9, n_iterations=100, 
-                num_samples=5, hidden_size=32, is_train=True):
+                num_samples=5, hidden_size=32, is_train=False):
         super().__init__()
         self.grid_size = (128, 128)
         self.num_samples = num_samples
@@ -32,8 +32,9 @@ class DeepQLearningAgent(BaseAgent):
             batch_size=batch_size,
             seed=0)
 
-        # if not is_train:
-        # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+        if not is_train:
+            self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+
         self.old_model = deepcopy(self.model)
     
     def update_model(self,):
@@ -134,29 +135,33 @@ if __name__ == "__main__":
     from src.env_sailing import SailingEnv
     from src.wind_scenarios import get_wind_scenario
 
-    capacity = 10_000
+    is_train = True
+    capacity = 100_000
     batch_size = 128
-    eps = 0.8
-    C = 200
+    eps = 0.8 if is_train else 0.0
+    C = 2000
     gamma = 0.995
     max_steps = 500
     num_episodes = 8000
     seed = 42
     num_samples = 4
+    learning_starts = 5000
     input_size = 15
+    learning_rate = 3e-4
+
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
 
     obs0, _ = env.reset(seed=seed)
-    deepql_agent = DeepQLearningAgent(learning_rate=0.001,batch_size=batch_size, n_iterations=4, 
+    deepql_agent = DeepQLearningAgent(learning_rate=learning_rate,batch_size=batch_size, n_iterations=4, 
                                     discount_factor=0.95, exploration_rate=eps,input_size=input_size, 
-                                    output_size=n_actions, num_samples=num_samples,hidden_size=32)
-
-    # if True:
-    #     from src.utils.save_dql_agent import save_dqn_agent
-    #     save_dqn_agent(deepql_agent, "my_saved_agent.py")
-    #     exit(0)
+                                    output_size=n_actions, num_samples=num_samples,hidden_size=32,
+                                    is_train=is_train)
+    if not is_train:
+        from src.utils.save_dql_agent import save_dqn_agent
+        save_dqn_agent(deepql_agent, [64, 127], "my_saved_agent.py")
+        exit(0)
 
                                         
     s0 = deepql_agent.preprocess_state(obs0)
@@ -172,6 +177,9 @@ if __name__ == "__main__":
 
     start_time = time.time()
     print(f"Starting full training with {num_episodes} episodes across {len(scenarios)} scenarios...")
+    
+    best_success_rate = 0.0
+
 
     for episode in tqdm(range(num_episodes)):
         scenario = np.random.choice(scenarios)
@@ -197,13 +205,20 @@ if __name__ == "__main__":
             buffer[step_counter % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
             total_reward+= r
 
+            max_index = min(step_counter, capacity)
+            if step_counter < batch_size or step_counter < learning_starts:
+                continue
 
-            I = np.random.randint(min(step_counter, capacity), size=batch_size)
+            I = np.random.choice(
+                max_index,
+                batch_size,
+                replace=False
+            )
     
             data = buffer[I]
             prev_dist = curr_dist
-            if step_counter < batch_size:
-                continue
+            
+
             deepql_agent.learn(data)
             
             s = s2.copy()
@@ -213,6 +228,7 @@ if __name__ == "__main__":
 
             if term or trunc:
                 break
+
         rewards_history.append(total_reward)
         steps_history.append(step_counter + 1)
         success = (r>0)
@@ -220,13 +236,53 @@ if __name__ == "__main__":
         deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.998)
     
         if (episode + 1) % 100 == 0:
-            print(f"last total_reward: {total_reward}")
-            recent = success_history[-100:]
-            print(f"Episode {episode+1}/{num_episodes}: Success rate (last 100): {sum(recent)/len(recent)*100:.1f}%")
-            
+            eval_rewards = []
+            eval_successes = []
+
+            old_eps = deepql_agent.exploration_rate
+            deepql_agent.exploration_rate = 0.0
+
+            for i in range(20):
+                eval_env = SailingEnv(**get_wind_scenario(scenarios[i % 3]))
+                obs, info = eval_env.reset(seed=seed + i)
+
+                total_eval_reward = 0
+                success = False
+
+                for t in range(max_steps):
+                    deepql_agent.model.model.eval()
+
+                    action = deepql_agent.act(obs)
+
+                    obs, reward, term, trunc, info = env.step(action)
+
+                    total_eval_reward += reward
+
+                    if reward > 0:
+                        success = True
+
+                    if term or trunc:
+                        break
+
+                eval_rewards.append(total_eval_reward)
+                eval_successes.append(success)
+                deepql_agent.model.model.train()
+                deepql_agent.exploration_rate = old_eps
 
 
-    deepql_agent.save("model_checkpoints.pt")
+            mean_reward = np.mean(eval_rewards)
+            success_rate = np.mean(eval_successes)
+
+            print(
+                f"Eval success rate: {success_rate:.2f}, "
+                f"mean reward: {mean_reward:.2f}")
+
+            if success_rate > best_success_rate:
+                best_success_rate = success_rate
+                deepql_agent.save("model_checkpoints.pt")
+
+                print(f"New best model saved: {success_rate:.2f}")
+
 
     training_df = pd.DataFrame({
         'episode': range(1, num_episodes + 1),
