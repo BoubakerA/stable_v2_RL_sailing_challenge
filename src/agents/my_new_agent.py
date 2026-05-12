@@ -37,7 +37,7 @@ class DeepQLearningAgent(BaseAgent):
         self.velocity_bins = 4     # Discretize velocity into 4 bins
         self.wind_bins = 8         # Discretize wind directions into 8 bins
         # if not is_train:
-        self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
+        # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
         self.old_model = deepcopy(self.model)
     
     def update_model(self,):
@@ -60,8 +60,12 @@ class DeepQLearningAgent(BaseAgent):
         rewards = data[:, self.state_size + 1]       # r
         terminals = data[:, self.state_size + 2]     # term
         
+        next_q_online = self.model.predict(next_states)
+        best_actions = np.argmax(next_q_online, axis=1)
 
-        Qmax = np.max(self.old_model.predict(next_states), axis=1)
+        next_q_target = self.old_model.predict(next_states)
+        Qmax = next_q_target[
+                np.arange(len(best_actions)), best_actions]
         Yb = rewards + self.discount_factor * (1 - terminals) * Qmax
         self.model.fit(Xb, Yb)
 
