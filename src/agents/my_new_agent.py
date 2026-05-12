@@ -1,17 +1,17 @@
 import torch
 import numpy as np
 from copy import deepcopy
-# from src.agents.base_agent import BaseAgent
-# from src.utils.network import NN
-from agents.base_agent import BaseAgent
-from utils.network import NN
+from src.agents.base_agent import BaseAgent
+from src.utils.network import NN
+# from agents.base_agent import BaseAgent
+# from utils.network import NN
 
 class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
-    def __init__(self, learning_rate=0.001, discount_factor=0.9, exploration_rate=0.0,
+    def __init__(self, learning_rate=0.0001, discount_factor=0.9, exploration_rate=0.0,
                 batch_size=10, input_size=15, output_size=9, n_iterations=100, 
-                num_samples=5, is_train=True):
+                num_samples=5, hidden_size=32, is_train=True):
         super().__init__()
         self.grid_size = (128, 128)
         self.num_samples = num_samples
@@ -26,16 +26,12 @@ class DeepQLearningAgent(BaseAgent):
         self.state_size = input_size
         self.model = NN(n_iterations=n_iterations,
             input_size=input_size,
-            hidden_size=32,
+            hidden_size=hidden_size,
             output_size=output_size,
             alpha=self.learning_rate,
             batch_size=batch_size,
             seed=0)
 
-        # State discretization parameters
-        self.position_bins = 16     # Discretize the grid into 64x64
-        self.velocity_bins = 4     # Discretize velocity into 4 bins
-        self.wind_bins = 8         # Discretize wind directions into 8 bins
         # if not is_train:
         # self.load("/home/onyxia/work/stable_v2_RL_sailing_challenge/src/model_checkpoints.pt")
         self.old_model = deepcopy(self.model)
@@ -144,7 +140,7 @@ if __name__ == "__main__":
     C = 200
     gamma = 0.995
     max_steps = 500
-    num_episodes = 5000
+    num_episodes = 8000
     seed = 42
     num_samples = 4
     input_size = 15
@@ -155,7 +151,7 @@ if __name__ == "__main__":
     obs0, _ = env.reset(seed=seed)
     deepql_agent = DeepQLearningAgent(learning_rate=0.001,batch_size=batch_size, n_iterations=4, 
                                     discount_factor=0.95, exploration_rate=eps,input_size=input_size, 
-                                    output_size=n_actions, num_samples=num_samples)
+                                    output_size=n_actions, num_samples=num_samples,hidden_size=32)
 
     # if True:
     #     from src.utils.save_dql_agent import save_dqn_agent
@@ -200,9 +196,8 @@ if __name__ == "__main__":
             # print(f"distances:  {prev_dist - curr_dist}")
             buffer[step_counter % capacity, :] = np.array(s.copy().tolist() + [a, shaped_reward, term] + s2.copy().tolist())
             total_reward+= r
-            if r != 0:
-                print(f"Non-zero reward: r={r}, term={term}, trunc={trunc}, info={info}")
-            
+
+
             I = np.random.randint(min(step_counter, capacity), size=batch_size)
     
             data = buffer[I]
@@ -218,16 +213,17 @@ if __name__ == "__main__":
 
             if term or trunc:
                 break
-            
         rewards_history.append(total_reward)
         steps_history.append(step_counter + 1)
-        success_history.append(term)
+        success = (r>0)
+        success_history.append(success)
         deepql_agent.exploration_rate = max(0.05, deepql_agent.exploration_rate * 0.998)
     
         if (episode + 1) % 100 == 0:
             print(f"last total_reward: {total_reward}")
-            recent = success_history[-50:]
+            recent = success_history[-100:]
             print(f"Episode {episode+1}/{num_episodes}: Success rate (last 100): {sum(recent)/len(recent)*100:.1f}%")
+            
 
 
     deepql_agent.save("model_checkpoints.pt")
