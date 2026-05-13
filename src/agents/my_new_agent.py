@@ -254,7 +254,7 @@ if __name__ == "__main__":
 
                     action = deepql_agent.act(obs)
 
-                    obs, reward, term, trunc, info = env.step(action)
+                    obs, reward, term, trunc, info = eval_env.step(action)
 
                     total_eval_reward += reward
 
@@ -277,7 +277,7 @@ if __name__ == "__main__":
                 f"Eval success rate: {success_rate:.2f}, "
                 f"mean reward: {mean_reward:.2f}")
 
-            if success_rate > best_success_rate:
+            if success_rate >= best_success_rate:
                 best_success_rate = success_rate
                 deepql_agent.save("model_checkpoints.pt")
 
