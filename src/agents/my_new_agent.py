@@ -200,6 +200,8 @@ if __name__ == "__main__":
             prev_dist = curr_dist
             s = s2.copy()
             
+            if term or trunc:
+                break
             if step_counter < batch_size or step_counter < learning_starts:
                 continue
 
@@ -218,8 +220,6 @@ if __name__ == "__main__":
             if step_counter % C == 0:
                 deepql_agent.update_model()
 
-            if term or trunc:
-                break
 
         rewards_history.append(total_reward)
         steps_history.append(step_counter + 1)
