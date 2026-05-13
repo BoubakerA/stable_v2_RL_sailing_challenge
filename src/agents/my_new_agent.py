@@ -40,7 +40,6 @@ class DeepQLearningAgent(BaseAgent):
     def update_model(self,):
         self.old_model = deepcopy(self.model)
         self.old_model.model.eval()
-        # print(f"#"*20 + " target model updated "+"#"*20)
 
     def act(self, observation):
         """Choose an action using epsilon-greedy policy."""
@@ -142,7 +141,8 @@ if __name__ == "__main__":
     learning_starts = 5000
     input_size = 11
     learning_rate = 3e-4
-
+    patience = 500
+    episodes_without_improvement = 0
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
@@ -200,6 +200,9 @@ if __name__ == "__main__":
             total_reward+= r
 
             max_index = min(step_counter, capacity)
+            prev_dist = curr_dist
+            s = s2.copy()
+            
             if step_counter < batch_size or step_counter < learning_starts:
                 continue
 
@@ -210,12 +213,10 @@ if __name__ == "__main__":
             )
     
             data = buffer[I]
-            prev_dist = curr_dist
             
 
             deepql_agent.learn(data)
             
-            s = s2.copy()
 
             if step_counter % C == 0:
                 deepql_agent.update_model()
@@ -236,7 +237,8 @@ if __name__ == "__main__":
             old_eps = deepql_agent.exploration_rate
             deepql_agent.exploration_rate = 0.0
 
-            for i in range(20):
+            deepql_agent.model.model.eval()
+            for i in range(60):
                 eval_env = SailingEnv(**get_wind_scenario(scenarios[i % 3]))
                 obs, info = eval_env.reset(seed=seed + i)
 
@@ -244,7 +246,6 @@ if __name__ == "__main__":
                 success = False
 
                 for t in range(max_steps):
-                    deepql_agent.model.model.eval()
 
                     action = deepql_agent.act(obs)
 
@@ -260,14 +261,16 @@ if __name__ == "__main__":
 
                 eval_rewards.append(total_eval_reward)
                 eval_successes.append(success)
-                deepql_agent.model.model.train()
-                deepql_agent.exploration_rate = old_eps
+
+            deepql_agent.model.model.train()
+            deepql_agent.exploration_rate = old_eps
+            
 
             mean_reward = np.mean(eval_rewards)
             success_rate = np.mean(eval_successes)
 
             if success_rate > 0.7:
-                deepql_agent.exploration_rate *= 0.95   # doing well → decay faster
+                deepql_agent.exploration_rate *= 0.95
             elif success_rate < 0.3:
                 deepql_agent.exploration_rate = min(0.8, deepql_agent.exploration_rate * 1.1) 
 
@@ -275,19 +278,32 @@ if __name__ == "__main__":
                 f"Eval success rate: {success_rate:.2f}, "
                 f"mean reward: {mean_reward:.2f}")
 
-            if success_rate >= best_success_rate:
+            if success_rate > best_success_rate:
                 best_success_rate = success_rate
                 deepql_agent.save("model_checkpoints.pt")
-
+                episodes_without_improvement = 0
                 print(f"New best model saved: {success_rate:.2f}")
+            else:
+                episodes_without_improvement += 100
+            
+            if episodes_without_improvement >= patience:
+                print(f"Early stopping at episode {episode+1}, best: {best_success_rate:.2f}")
+                break
+
+            if success_rate < best_success_rate - 0.3:  # dropped 30% from best
+                print("Performance collapsed, reloading best model...")
+                deepql_agent.load("model_checkpoints.pt")
+                deepql_agent.exploration_rate = min(0.3, deepql_agent.exploration_rate * 1.5)
 
 
+
+    num_performed_episodes = len(rewards_history)
     training_df = pd.DataFrame({
-        'episode': range(1, num_episodes + 1),
+        'episode': range(1, num_performed_episodes + 1),
         'total_reward': rewards_history,
         'steps': steps_history, 'success': success_history, 
-        'scenario': [scenarios[i % 3] for i in range(num_episodes)],
-        'exploration_rate': [max(0.05, eps * 0.998**i) for i in range(num_episodes)]})
+        'scenario': [scenarios[i % 3] for i in range(num_performed_episodes)],
+        'exploration_rate': [max(0.05, eps * 0.998**i) for i in range(num_performed_episodes)]})
 
     training_df.to_csv('training_history.csv', index=False)
     print(f"Training data saved to training_history.csv")
