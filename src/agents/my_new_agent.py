@@ -115,9 +115,6 @@ class DeepQLearningAgent(BaseAgent):
 
 
 
-def compute_input_size(num_samples):
-    return 2 + 2 + 2 + num_samples**2*2 + num_samples**2 + num_samples*2 + num_samples
-
 if __name__ == "__main__":
     import IPython
     import time
@@ -132,7 +129,7 @@ if __name__ == "__main__":
     capacity = 100_000
     batch_size = 128
     eps = 0.8 if is_train else 0.0
-    C = 2000
+    C = 200
     gamma = 0.995
     max_steps = 500
     num_episodes = 8000
@@ -143,6 +140,7 @@ if __name__ == "__main__":
     learning_rate = 3e-4
     patience = 500
     episodes_without_improvement = 0
+    MIN_RELIABLE_BEST = 0.5
 
     env = SailingEnv(**get_wind_scenario('training_1'))
     n_actions = env.action_space.n
@@ -173,7 +171,6 @@ if __name__ == "__main__":
     print(f"Starting full training with {num_episodes} episodes across {len(scenarios)} scenarios...")
     
     best_success_rate = 0.0
-
 
     for episode in tqdm(range(num_episodes)):
         scenario = np.random.choice(scenarios)
@@ -284,15 +281,17 @@ if __name__ == "__main__":
                 episodes_without_improvement = 0
                 print(f"New best model saved: {success_rate:.2f}")
             else:
-                episodes_without_improvement += 100
-            
-            if episodes_without_improvement >= patience:
+                if step_counter > learning_starts:
+                    episodes_without_improvement += 100
+
+            if episodes_without_improvement >= patience and best_success_rate >= MIN_RELIABLE_BEST:
                 print(f"Early stopping at episode {episode+1}, best: {best_success_rate:.2f}")
                 break
 
-            if success_rate < best_success_rate - 0.3:  # dropped 30% from best
+            if success_rate < best_success_rate - 0.3 and best_success_rate >= MIN_RELIABLE_BEST:
                 print("Performance collapsed, reloading best model...")
                 deepql_agent.load("model_checkpoints.pt")
+                deepql_agent.update_model()
                 deepql_agent.exploration_rate = min(0.3, deepql_agent.exploration_rate * 1.5)
 
 
