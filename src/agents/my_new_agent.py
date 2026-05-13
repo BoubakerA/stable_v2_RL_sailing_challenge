@@ -1,10 +1,10 @@
 import torch
 import numpy as np
 from copy import deepcopy
-from src.agents.base_agent import BaseAgent
-from src.utils.network import NN
-# from agents.base_agent import BaseAgent
-# from utils.network import NN
+# from src.agents.base_agent import BaseAgent
+# from src.utils.network import NN
+from agents.base_agent import BaseAgent
+from utils.network import NN
 
 class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
@@ -38,7 +38,14 @@ class DeepQLearningAgent(BaseAgent):
         self.old_model = deepcopy(self.model)
     
     def update_model(self,):
-        self.old_model = deepcopy(self.model)
+        TAU = 0.005
+        # Soft update of the target network's weights
+        # θ′ ← τ θ + (1 −τ )θ′
+        target_net_state_dict = self.old_model.model.state_dict()
+        policy_net_state_dict = self.model.model.state_dict()
+        for key in policy_net_state_dict:
+            target_net_state_dict[key] = policy_net_state_dict[key]*TAU + target_net_state_dict[key]*(1-TAU)
+        self.old_model.model.load_state_dict(target_net_state_dict)
         self.old_model.model.eval()
 
     def act(self, observation):
@@ -125,11 +132,11 @@ if __name__ == "__main__":
     from src.env_sailing import SailingEnv
     from src.wind_scenarios import get_wind_scenario
 
-    is_train = True
+    is_train = False
     capacity = 100_000
     batch_size = 128
     eps = 0.8 if is_train else 0.0
-    C = 200
+    C = 2000
     gamma = 0.995
     max_steps = 500
     num_episodes = 8000
@@ -200,10 +207,11 @@ if __name__ == "__main__":
             prev_dist = curr_dist
             s = s2.copy()
             
-            if term or trunc:
-                break
             if step_counter < batch_size or step_counter < learning_starts:
-                continue
+                if term or trunc:
+                    break
+                else:
+                    continue
 
             I = np.random.choice(
                 max_index,
@@ -217,8 +225,10 @@ if __name__ == "__main__":
             deepql_agent.learn(data)
             
 
-            if step_counter % C == 0:
-                deepql_agent.update_model()
+            # if step_counter % C == 0:
+            deepql_agent.update_model()
+            if term or trunc:
+                break
 
 
         rewards_history.append(total_reward)
