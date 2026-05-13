@@ -53,9 +53,7 @@ class NN(BaseEstimator):
     self.model = model.to(device)
     optimizer = torch.optim.Adam(self.model.parameters(), lr=alpha)
     self.optimizer = optimizer
-    self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-                      optimizer, mode='min', factor=0.5, patience=500)
-
+    self.loss = nn.SmoothL1Loss()
 
   def partial_fit(self, X, Y):
     """Update parameters
@@ -80,13 +78,12 @@ class NN(BaseEstimator):
     Xa = torch.from_numpy(Xa.copy()).to(torch.int).to(self.device)
     Y = torch.from_numpy(Y.copy()).to(torch.float).to(self.device)
 
-    loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).mean()
-    # loss = ((self.model(Xs)[torch.arange(len(Xs)), Xa] - Y) ** 2).sum() / len(Xs)
+    loss = self.loss(self.model(Xs)[torch.arange(len(Xs)), Xa], Y)
     # print(f"========== loss: {loss}")
     self.optimizer.zero_grad()
     loss.backward()
+    torch.nn.utils.clip_grad_norm_(self.model.parameters(), 10.0)
     self.optimizer.step()
-    self.scheduler.step(loss.item())
 
 
   def fit(self, X, Y):
@@ -116,7 +113,7 @@ class NN(BaseEstimator):
     qSA: np array of shape (n,da)
       qSA[i] is an estimate of q(s_i) for all actions
     """
-
+    self.model.eval()
     with torch.no_grad():
       X = torch.from_numpy(X.copy()).to(torch.float).to(self.device)
       y = self.model(X)

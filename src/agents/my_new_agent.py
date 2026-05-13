@@ -10,7 +10,7 @@ class DeepQLearningAgent(BaseAgent):
     """A simple Deep Q-learning agent for the sailing environment using only local information."""
     
     def __init__(self, learning_rate=0.0001, discount_factor=0.9, exploration_rate=0.0,
-                batch_size=10, input_size=15, output_size=9, n_iterations=100, 
+                batch_size=10, input_size=11, output_size=9, n_iterations=100, 
                 num_samples=5, hidden_size=32, is_train=False):
         super().__init__()
         self.grid_size = (128, 128)
@@ -105,22 +105,16 @@ class DeepQLearningAgent(BaseAgent):
         goal_angle = np.arctan2(goal_dy, goal_dx)
 
         return np.array([
-            x / 128,
-            y / 128,
-            vx,
-            vy,
-            wx,
-            wy,
-            speed,
-            wind_speed,
-            np.cos(goal_angle),
-            np.sin(goal_angle),
-            np.cos(v_angle),
-            np.sin(v_angle),
-            np.cos(wind_angle),
-            np.sin(wind_angle),
+            x / 128, y / 128,
+            np.cos(v_angle), np.sin(v_angle),
+            np.cos(wind_angle), np.sin(wind_angle),
+            np.tanh(speed),       
+            np.tanh(wind_speed),
+            np.cos(goal_angle), np.sin(goal_angle),
             dist_goal / 181.0
-        ], dtype=np.float32)
+            ], dtype=np.float32)
+
+
 
 def compute_input_size(num_samples):
     return 2 + 2 + 2 + num_samples**2*2 + num_samples**2 + num_samples*2 + num_samples
@@ -146,7 +140,7 @@ if __name__ == "__main__":
     seed = 42
     num_samples = 4
     learning_starts = 5000
-    input_size = 15
+    input_size = 11
     learning_rate = 3e-4
 
 
@@ -269,9 +263,13 @@ if __name__ == "__main__":
                 deepql_agent.model.model.train()
                 deepql_agent.exploration_rate = old_eps
 
-
             mean_reward = np.mean(eval_rewards)
             success_rate = np.mean(eval_successes)
+
+            if success_rate > 0.7:
+                deepql_agent.exploration_rate *= 0.95   # doing well → decay faster
+            elif success_rate < 0.3:
+                deepql_agent.exploration_rate = min(0.8, deepql_agent.exploration_rate * 1.1) 
 
             print(
                 f"Eval success rate: {success_rate:.2f}, "
